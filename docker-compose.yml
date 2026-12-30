@@ -1,0 +1,12 @@
+services:
+  spotlight-rush:
+    build: .
+    image: spotlight-rush
+    init: true
+    restart: unless-stopped
+    ports:
+      - "${PORT:-3001}:3001"
+    environment:
+      # The address players use. Without it, invite links use the address the host opened.
+      PUBLIC_URL: ${PUBLIC_URL:-}
+      CORS_ORIGIN: ${CORS_ORIGIN:-}
