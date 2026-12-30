@@ -16,7 +16,8 @@ export interface GameSettings {
   spotlightSize: 'small' | 'medium' | 'large';
   speed: 'relaxed' | 'normal' | 'turbo';
   knockback: 'gentle' | 'normal' | 'wild';
-  dash: boolean;
+  /** Whether power-up cards appear during a round. */
+  powerUps: boolean;
   /** Score multiplier for the smaller of two uneven teams. */
   teamBalancing: boolean;
 }
@@ -33,7 +34,7 @@ export const DEFAULT_SETTINGS: GameSettings = {
   spotlightSize: 'medium',
   speed: 'normal',
   knockback: 'normal',
-  dash: true,
+  powerUps: true,
   teamBalancing: true,
 };
 
@@ -129,11 +130,14 @@ export interface RoundSetup {
 
 export type SpotKind = 'normal' | 'gold' | 'sudden';
 
+export type CardKind = 'strength' | 'speed' | 'shield';
+/** Snapshots refer to a kind by its place in this list. */
+export const CARD_KINDS: readonly CardKind[] = ['strength', 'speed', 'shield'];
+
 export interface PlayerInput {
   seq: number;
-  mx: number;
-  my: number;
-  dash: boolean;
+  /** The one button. A new press starts a run in the direction faced, holding it keeps running. */
+  go: boolean;
 }
 
 export type SimEvent =
@@ -142,8 +146,10 @@ export type SimEvent =
   | { e: 'capture'; id: number; p: string; pts: number; x: number; y: number; kind: SpotKind }
   | { e: 'hold'; id: number; p: string; pts: number }
   | { e: 'blast'; id: number; p: string; x: number; y: number }
-  | { e: 'hit'; by: string; to: string; x: number; y: number; power: number; dash: boolean }
-  | { e: 'dash'; p: string }
+  | { e: 'hit'; by: string; to: string; x: number; y: number; power: number; strong: boolean }
+  | { e: 'card'; id: number; x: number; y: number; kind: CardKind }
+  | { e: 'cardOff'; id: number }
+  | { e: 'pickup'; id: number; p: string; x: number; y: number; kind: CardKind }
   | { e: 'fall'; p: string; by: string | null }
   | { e: 'respawn'; p: string; x: number; y: number }
   | { e: 'sudden'; ids: string[] }
@@ -151,12 +157,14 @@ export type SimEvent =
 
 /**
  * Per-player snapshot tuple, kept flat because it is sent 30 times a second:
- * [x, y, vx, vy, faceX, faceY, state, stateMs, dashMs, dashCdMs, dashX, dashY,
- *  stunMs, singMs, protectMs, score, ackSeq, flags]
+ * [x, y, vx, vy, faceX, faceY, state, stateMs, going(0|1), held(0|1), runMs,
+ *  stunMs, singMs, protectMs, strengthMs, speedMs, shieldMs, score, ackSeq, flags]
  */
 export type PlayerTuple = number[];
 /** [id, x, y, r, kind(0|1|2), relocateMs, controllerIndex, contested(0|1), ...[playerIndex, progress0to1]] */
 export type SpotTuple = number[];
+/** [id, x, y, kind(index in CARD_KINDS), lifeMs] */
+export type CardTuple = number[];
 
 export interface Snapshot {
   /** Server clock (ms) this state belongs to. */
@@ -166,6 +174,7 @@ export interface Snapshot {
   left: number;
   p: PlayerTuple[];
   s: SpotTuple[];
+  c: CardTuple[];
   /** Team scores. */
   ts: [number, number];
 }

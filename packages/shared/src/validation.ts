@@ -35,7 +35,7 @@ const OPTIONS: { [K in keyof GameSettings]: readonly GameSettings[K][] } = {
   spotlightSize: ['small', 'medium', 'large'],
   speed: ['relaxed', 'normal', 'turbo'],
   knockback: ['gentle', 'normal', 'wild'],
-  dash: [true, false],
+  powerUps: [true, false],
   teamBalancing: [true, false],
 };
 
@@ -53,10 +53,7 @@ export function cleanSettingsPatch(v: unknown): Partial<GameSettings> | null {
 
 export function cleanInput(v: unknown): PlayerInput | null {
   if (!isRecord(v)) return null;
-  const { seq, mx, my, dash } = v;
+  const { seq, go } = v;
   if (!Number.isSafeInteger(seq) || (seq as number) < 1) return null;
-  if (typeof mx !== 'number' || typeof my !== 'number' || !Number.isFinite(mx) || !Number.isFinite(my)) return null;
-  const m = Math.hypot(mx, my);
-  const k = m > 1 ? 1 / m : 1;
-  return { seq: seq as number, mx: mx * k, my: my * k, dash: dash === true };
+  return { seq: seq as number, go: go === true };
 }

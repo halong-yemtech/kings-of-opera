@@ -57,42 +57,39 @@ export const CONFIG = {
 
   player: {
     radius: 26,
-    maxSpeed: 275,
-    accel: 1750,
-    decel: 1150,
+    /** Everyone turns clockwise at this rate (radians per second) whenever they are not running. */
+    turnRate: 3,
+    maxSpeed: 330,
+    accel: 2600,
+    decel: 1500,
+    /** The shortest run, so a quick tap is a useful step rather than a twitch. */
+    minRunMs: 130,
     /** Slide friction while a knock is carrying a performer above top speed. */
     slideFriction: 860,
-    /** Steering strength while stunned, as a fraction of normal. */
+    /** Braking strength while stunned, as a fraction of normal. */
     stunControl: 0.18,
-    /** Walking (not dashing, not knocked) slows near the edge so beginners don't stroll off. */
+    /** Running (not being pushed) slows near the edge, so most falls are somebody's doing. */
     edgeAssistWidth: 46,
     edgeAssistSpeed: 30,
+    edgeAssistBrake: 4200,
     /** How far past the rim the centre must be before a performer falls. */
     fallMargin: 6,
   },
 
-  dash: {
-    speed: 760,
-    durationMs: 170,
-    cooldownMs: 3000,
-    /** Speed kept when the dash ends. */
-    exitSpeed: 330,
-  },
-
   collision: {
     restitution: 0.4,
-    /** Closing speed below this is a shove, above it is a hit. */
-    hitThreshold: 205,
-    /** Knock added per unit of closing speed above the threshold. */
-    hitScale: 0.85,
-    dashKnock: 560,
-    dashScale: 0.3,
-    /** Share of the knock the attacker feels. */
-    recoil: 0.16,
-    maxKnock: 980,
+    /** Performers closing slower than this only nudge each other. */
+    touchSpeed: 40,
+    /** Both sides of a collision are pushed at least this hard. */
+    pushBase: 260,
+    /** Extra push per unit of speed the other performer brought. */
+    pushScale: 1.7,
+    /** Someone slower than this did not start the collision, so it is not counted as their hit. */
+    attackSpeed: 60,
+    maxKnock: 1250,
     stunBaseMs: 120,
     stunPerUnit: 0.36,
-    stunMaxMs: 480,
+    stunMaxMs: 520,
     /** The same pair cannot register another hit within this window. */
     pairCooldownMs: 380,
     /** A fall within this window of a hit is credited to the hitter. */
@@ -139,6 +136,29 @@ export const CONFIG = {
     singMoveFactor: 0.62,
   },
 
+  /** Power-up cards. */
+  cards: {
+    radius: 24,
+    /** How long a card's effect lasts. Picking up the same kind again starts it over. */
+    effectMs: 7000,
+    /** Top speed is multiplied by this. */
+    speedFactor: 1.45,
+    /** Pushes the holder gives are multiplied by this. */
+    strengthFactor: 1.8,
+    /** Pushes the holder takes are multiplied by this. */
+    shieldFactor: 0.35,
+    firstMs: 3000,
+    /** Random wait between one card appearing and the next. */
+    everyMs: [3500, 6500],
+    /** An untouched card disappears after this long. */
+    lifeMs: 10_000,
+    /** Most cards on stage at once: small matches, then six performers or more. */
+    maxSmall: 2,
+    maxLarge: 3,
+    /** Cards appear inside this fraction of the stage radius. */
+    reach: 0.82,
+  },
+
   stage: {
     /** Stage radius by performer count. */
     radius: { 2: 330, 3: 350, 4: 385, 6: 445, 8: 500 } as Record<number, number>,
@@ -151,21 +171,22 @@ export const CONFIG = {
     maxMultiplier: 2,
   },
 
+  /**
+   * slip: how far off a press can be, in radians. missChance: how often a bot lets a good moment
+   * go by and waits for the next turn. attackChance: how readily it goes for someone near the edge.
+   */
   bots: {
     easy: {
-      reactionMs: [420, 760], aimError: 46, wobble: 0.45, mistakeChance: 0.22,
-      dashChance: 0.12, dashRange: 190, edgeCaution: 58, speed: 0.86,
-      predictMs: 0, defends: false, cooperates: false,
+      reactionMs: [420, 760], aimError: 46, slip: 0.5, missChance: 0.45, mistakeChance: 0.22,
+      attackChance: 0.05, attackRange: 190, edgeCaution: 58, predictMs: 0, defends: false, cooperates: false, cardRange: 90,
     },
     normal: {
-      reactionMs: [190, 340], aimError: 20, wobble: 0.15, mistakeChance: 0.05,
-      dashChance: 0.5, dashRange: 230, edgeCaution: 74, speed: 0.96,
-      predictMs: 120, defends: true, cooperates: false,
+      reactionMs: [190, 340], aimError: 20, slip: 0.22, missChance: 0.14, mistakeChance: 0.05,
+      attackChance: 0.25, attackRange: 230, edgeCaution: 66, predictMs: 120, defends: true, cooperates: false, cardRange: 190,
     },
     hard: {
-      reactionMs: [70, 150], aimError: 7, wobble: 0.04, mistakeChance: 0,
-      dashChance: 0.92, dashRange: 290, edgeCaution: 84, speed: 1,
-      predictMs: 260, defends: true, cooperates: true,
+      reactionMs: [70, 150], aimError: 7, slip: 0.06, missChance: 0, mistakeChance: 0,
+      attackChance: 0.5, attackRange: 290, edgeCaution: 72, predictMs: 260, defends: true, cooperates: true, cardRange: 260,
     },
   },
 

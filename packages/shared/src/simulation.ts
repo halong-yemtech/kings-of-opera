@@ -1,14 +1,14 @@
 import { CONFIG, TICK_MS } from './config.ts';
 import {
-  ACTIVE, BENCHED, FALLING, collideBodies, createBody, isOffStage, knock, stepBody, tuningFor,
+  ACTIVE, BENCHED, FALLING, collideBodies, createBody, giveCard, isOffStage, knock, stepBody, tuningFor,
   type Body, type MoveTuning,
 } from './physics.ts';
 import { Rng } from './rng.ts';
 import { awardPoints, insideFraction, leaders, resolveCapture, sideKey, type CaptureCandidate } from './scoring.ts';
-import { placeLight, safeRespawn, spawnPoints, stageRadiusFor, type Point } from './stage.ts';
+import { placeCard, placeLight, safeRespawn, spawnPoints, stageRadiusFor, type Point } from './stage.ts';
 import { teamMultipliers, teamSizes } from './teams.ts';
 import {
-  emptyStats, type GameSettings, type PlayerInput, type PlayerStats, type SimEvent, type Snapshot,
+  CARD_KINDS, emptyStats, type CardKind, type GameSettings, type PlayerInput, type PlayerStats, type SimEvent, type Snapshot,
   type SpotKind, type TeamId,
 } from './types.ts';
 
@@ -45,6 +45,8 @@ export interface Spot {
   scorers: Set<number>;
 }
 
+export interface Card { id: number; kind: CardKind; x: number; y: number; lifeMs: number }
+
 interface Slot { spot: Spot | null; waitMs: number; last: Point | null }
 
 const KIND_CODE: Record<SpotKind, number> = { normal: 0, gold: 1, sudden: 2 };
@@ -72,8 +74,14 @@ export class Simulation {
   winner: string | null = null;
   bySuddenDeath = false;
   elapsedMs = 0;
+  /** Power-up cards waiting to be picked up. */
+  cards: Card[] = [];
 
   private readonly rng: Rng;
+  /** Separate, so turning cards off does not change where the lights go. */
+  private readonly cardRng: Rng;
+  private cardWaitMs: number = CONFIG.cards.firstMs;
+  private cardSeq = 0;
   private readonly slots: Slot[];
   private readonly pairCd = new Map<number, number>();
   private readonly holdMs = new Map<string, number>();
@@ -84,6 +92,7 @@ export class Simulation {
 
   constructor(readonly settings: GameSettings, init: readonly SimPlayerInit[], seed: number) {
     this.rng = new Rng(seed);
+    this.cardRng = new Rng(seed ^ 0x5ca1ab1e);
     this.isTeamGame = settings.competition === 'team';
     this.stageRadius = stageRadiusFor(init.length);
     this.tuning = tuningFor(settings, this.stageRadius);
@@ -93,7 +102,7 @@ export class Simulation {
       : [1, 1];
     this.players = init.map((p) => ({
       id: p.id, team: p.team, side: sideKey(p.id, p.team, this.isTeamGame), body: createBody(),
-      input: { seq: 0, mx: 0, my: 0, dash: false }, score: 0, stats: emptyStats(), hitBy: -1, hitAgoMs: Infinity, gone: false,
+      input: { seq: 0, go: false }, score: 0, stats: emptyStats(), hitBy: -1, hitAgoMs: Infinity, gone: false,
     }));
     this.slots = Array.from({ length: settings.mode === 'double' ? 2 : 1 }, () => ({ spot: null, waitMs: 0, last: null }));
     this.placeOnMarks(this.players.map((_, i) => i));
@@ -120,9 +129,7 @@ export class Simulation {
     order.forEach((pi, n) => {
       const { x, y } = marks[n]!;
       const p = this.players[pi]!;
-      const cd = p.body.dashCdMs;
       p.body = createBody(x, y);
-      p.body.dashCdMs = this.phase === 'suddenDeath' ? 0 : cd;
       const d = Math.hypot(x, y) || 1;
       p.body.fx = -x / d;
       p.body.fy = -y / d;
@@ -176,6 +183,7 @@ export class Simulation {
     this.resolveCollisions();
     this.checkFalls();
     this.runSpots(before);
+    if (this.settings.powerUps && this.phase === 'playing') this.runCards();
 
     if (this.phase === 'playing') {
       this.leftMs = Math.max(0, this.leftMs - TICK_MS);
@@ -190,9 +198,7 @@ export class Simulation {
   private movePlayers(): void {
     this.players.forEach((p) => {
       const wasFalling = p.body.state === FALLING;
-      if (stepBody(p.body, p.input, this.tuning, TICK_MS)) this.events.push({ e: 'dash', p: p.id });
-      // A dash request is spent on the tick that saw it.
-      if (p.input.dash) p.input = { ...p.input, dash: false };
+      stepBody(p.body, p.input, this.tuning, TICK_MS);
       p.hitAgoMs += TICK_MS;
       if (wasFalling && p.body.stateMs <= 0) this.respawn(p);
     });
@@ -203,9 +209,9 @@ export class Simulation {
       .filter((q) => q !== p && q.side !== p.side && q.body.state === ACTIVE)
       .map((q) => q.body);
     const at = safeRespawn(this.stageRadius, opponents, this.spots, this.rng);
-    const cd = p.body.dashCdMs;
     p.body = createBody(at.x, at.y);
-    p.body.dashCdMs = cd;
+    // Somebody still leaning on the button after a fall has to press again.
+    p.body.held = p.input.go ? 1 : 0;
     p.body.protectMs = CONFIG.respawn.protectionMs;
     const d = Math.hypot(at.x, at.y) || 1;
     p.body.fx = -at.x / d;
@@ -228,19 +234,15 @@ export class Simulation {
     );
     for (const h of hits) {
       this.pairCd.set(Math.min(h.by, h.to) * n + Math.max(h.by, h.to), CONFIG.collision.pairCooldownMs);
-      this.credit(h.by, h.to);
+      this.players[h.to]!.hitBy = h.by;
+      this.players[h.to]!.hitAgoMs = 0;
+      if (h.recoil) continue;
+      this.players[h.by]!.stats.knockbacks++;
       this.events.push({
         e: 'hit', by: this.players[h.by]!.id, to: this.players[h.to]!.id,
-        x: r1(h.x), y: r1(h.y), power: Math.round(h.power), dash: h.dash,
+        x: r1(h.x), y: r1(h.y), power: Math.round(h.power), strong: h.strong,
       });
     }
-  }
-
-  private credit(by: number, to: number): void {
-    const victim = this.players[to]!;
-    victim.hitBy = by;
-    victim.hitAgoMs = 0;
-    this.players[by]!.stats.knockbacks++;
   }
 
   private checkFalls(): void {
@@ -249,7 +251,9 @@ export class Simulation {
       if (b.state !== ACTIVE || !isOffStage(b, this.stageRadius)) continue;
       b.state = FALLING;
       b.stateMs = CONFIG.respawn.delayMs;
-      b.dashMs = b.stunMs = b.singMs = b.protectMs = 0;
+      b.going = b.runMs = b.stunMs = b.singMs = b.protectMs = 0;
+      // Effects don't survive the pit.
+      b.strengthMs = b.speedMs = b.shieldMs = 0;
       // Always clear the rim, even after a slow stumble.
       const d = Math.hypot(b.x, b.y) || 1;
       const out = (b.vx * b.x + b.vy * b.y) / d;
@@ -419,6 +423,40 @@ export class Simulation {
     this.events.push({ e: 'blast', id: spot.id, p: keeper.id, x: spot.x, y: spot.y });
   }
 
+  // --- Cards --------------------------------------------------------------
+
+  private runCards(): void {
+    const C = CONFIG.cards;
+    const reach = C.radius + CONFIG.player.radius;
+    this.cards = this.cards.filter((card) => {
+      const range = (p: SimPlayer): number => (this.canScore(p) ? Math.hypot(p.body.x - card.x, p.body.y - card.y) : Infinity);
+      const p = this.players.reduce((a, b) => (range(b) < range(a) ? b : a));
+      if (range(p) <= reach) {
+        giveCard(p.body, card.kind);
+        this.events.push({ e: 'pickup', id: card.id, p: p.id, x: card.x, y: card.y, kind: card.kind });
+        return false;
+      }
+      card.lifeMs -= TICK_MS;
+      if (card.lifeMs > 0) return true;
+      this.events.push({ e: 'cardOff', id: card.id });
+      return false;
+    });
+
+    this.cardWaitMs -= TICK_MS;
+    if (this.cardWaitMs > 0) return;
+    this.cardWaitMs = this.cardRng.range(C.everyMs[0], C.everyMs[1]);
+    if (this.cards.length >= (this.players.length >= 6 ? C.maxLarge : C.maxSmall)) return;
+    const at = placeCard({
+      stageRadius: this.stageRadius, rng: this.cardRng, lights: this.spots, cards: this.cards,
+      performers: this.players.filter((p) => p.body.state === ACTIVE).map((p) => p.body),
+    });
+    // Different kinds side by side make for a better choice.
+    const kind = this.cardRng.pick(CARD_KINDS.filter((k) => this.cards.every((c) => c.kind !== k)));
+    const card = { id: ++this.cardSeq, kind, x: r1(at.x), y: r1(at.y), lifeMs: C.lifeMs };
+    this.cards.push(card);
+    this.events.push({ e: 'card', id: card.id, x: card.x, y: card.y, kind });
+  }
+
   // --- Endings ------------------------------------------------------------
 
   private finishRegulation(): void {
@@ -440,6 +478,9 @@ export class Simulation {
       if (s.spot) this.events.push({ e: 'spotOff', id: s.spot.id });
       s.spot = null;
     }
+    // A decider is settled on skill alone. New bodies on the marks drop any effects too.
+    for (const c of this.cards) this.events.push({ e: 'cardOff', id: c.id });
+    this.cards = [];
     const inPlay: number[] = [];
     this.players.forEach((p, i) => {
       if (present.includes(p.side) && !p.gone) inPlay.push(i);
@@ -480,14 +521,15 @@ export class Simulation {
       left: Math.round(this.phase === 'suddenDeath' ? this.suddenMs : this.leftMs),
       p: this.players.map(({ body: b, score, input }) => [
         r1(b.x), r1(b.y), r1(b.vx), r1(b.vy), r3(b.fx), r3(b.fy), b.state, Math.round(b.stateMs),
-        r1(b.dashMs), r1(b.dashCdMs), r3(b.dashX), r3(b.dashY), r1(b.stunMs), r1(b.singMs), r1(b.protectMs),
-        score, input.seq, flags,
+        b.going, b.held, r1(b.runMs), r1(b.stunMs), r1(b.singMs), r1(b.protectMs),
+        r1(b.strengthMs), r1(b.speedMs), r1(b.shieldMs), score, input.seq, flags,
       ]),
       s: this.spots.map((s) => {
         const row = [s.id, s.x, s.y, s.r, KIND_CODE[s.kind], Math.round(s.relocateMs), s.controller, s.contested ? 1 : 0];
         s.inside.forEach((ms, i) => { if (ms > 0) row.push(i, r3(Math.min(1, ms / CONFIG.spotlight.captureMs))); });
         return row;
       }),
+      c: this.cards.map((c) => [c.id, c.x, c.y, CARD_KINDS.indexOf(c.kind), Math.round(c.lifeMs)]),
       ts: this.teamScores(),
     };
   }
@@ -497,9 +539,10 @@ export class Simulation {
 export function bodyFromTuple(t: readonly number[]): Body {
   return {
     x: t[0]!, y: t[1]!, vx: t[2]!, vy: t[3]!, fx: t[4]!, fy: t[5]!, state: t[6]!, stateMs: t[7]!,
-    dashMs: t[8]!, dashCdMs: t[9]!, dashX: t[10]!, dashY: t[11]!, stunMs: t[12]!, singMs: t[13]!, protectMs: t[14]!,
+    going: t[8]!, held: t[9]!, runMs: t[10]!, stunMs: t[11]!, singMs: t[12]!, protectMs: t[13]!,
+    strengthMs: t[14]!, speedMs: t[15]!, shieldMs: t[16]!,
   };
 }
-export const SNAP_SCORE = 15;
-export const SNAP_ACK = 16;
-export const SNAP_FLAGS = 17;
+export const SNAP_SCORE = 17;
+export const SNAP_ACK = 18;
+export const SNAP_FLAGS = 19;

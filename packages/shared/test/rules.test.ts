@@ -138,12 +138,11 @@ describe('validation', () => {
     expect(cleanSettingsPatch({ durationSec: 9999 })).toBeNull();
   });
 
-  it('normalises input and drops anything extra', () => {
-    const i = cleanInput({ seq: 1, mx: 100, my: 0, dash: 1, x: 5, score: 9 });
-    expect(i).toEqual({ seq: 1, mx: 1, my: 0, dash: false });
-    expect(cleanInput({ seq: 1, mx: NaN, my: 0 })).toBeNull();
-    expect(cleanInput({ seq: 1, mx: Infinity, my: 0 })).toBeNull();
-    expect(cleanInput({ seq: -1, mx: 0, my: 0 })).toBeNull();
+  it('takes only the button from an input and drops anything extra', () => {
+    expect(cleanInput({ seq: 1, go: true, x: 5, score: 9, mx: 1 })).toEqual({ seq: 1, go: true });
+    expect(cleanInput({ seq: 1, go: 1 })).toEqual({ seq: 1, go: false });
+    expect(cleanInput({ seq: -1, go: true })).toBeNull();
+    expect(cleanInput({ seq: 1.5, go: true })).toBeNull();
     expect(cleanInput(null)).toBeNull();
   });
 });

@@ -74,6 +74,33 @@ export function placeLight(o: PlaceLightOptions): Point {
   return random();
 }
 
+export interface PlaceCardOptions {
+  stageRadius: number;
+  rng: Rng;
+  lights: { x: number; y: number; r: number }[];
+  /** Cards already on stage. */
+  cards: Point[];
+  performers: Point[];
+}
+
+/** A random spot for a card: out of the light, so fetching one is a choice, and not at anyone's feet. */
+export function placeCard(o: PlaceCardOptions): Point {
+  const reach = o.stageRadius * CONFIG.cards.reach;
+  const near = (p: Point, q: Point): number => Math.hypot(p.x - q.x, p.y - q.y);
+  let p: Point = { x: 0, y: 0 };
+  for (let i = 0; i < 60; i++) {
+    const a = o.rng.range(0, Math.PI * 2);
+    const r = reach * Math.sqrt(o.rng.next());
+    p = { x: Math.cos(a) * r, y: Math.sin(a) * r };
+    // Relax a little at a time on a crowded stage.
+    const strict = i < 30 ? 1 : 0.6;
+    if (o.lights.every((l) => near(p, l) > l.r + CONFIG.cards.radius)
+      && o.cards.every((c) => near(p, c) > 120 * strict)
+      && o.performers.every((q) => near(p, q) > 90 * strict)) break;
+  }
+  return p;
+}
+
 /** The point on the respawn ring that is farthest from opponents and outside every light. */
 export function safeRespawn(
   stageRadius: number,

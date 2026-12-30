@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  BotBrain, CONFIG, DEFAULT_SETTINGS, FALLING, MatchTracker, PLAYER_COUNTS, Rng, Simulation, TICK_MS,
+  BotBrain, CARD_KINDS, CONFIG, DEFAULT_SETTINGS, FALLING, MatchTracker, PLAYER_COUNTS, Rng, Simulation, TICK_MS,
   type GameMode, type GameSettings, type SimEvent, type TeamId,
 } from '../src/index.ts';
 
@@ -20,6 +20,7 @@ const only = <K extends SimEvent['e']>(ev: SimEvent[], e: K) => ev.filter((x): x
 /** Park everyone where they cannot interfere. */
 const park = (sim: Simulation) => sim.players.forEach((p, i) => { Object.assign(p.body, { x: -210 + i * 60, y: 200, vx: 0, vy: 0 }); });
 const put = (sim: Simulation, i: number, x: number, y: number) => Object.assign(sim.players[i]!.body, { x, y, vx: 0, vy: 0 });
+const face = (sim: Simulation, i: number, fx: number, fy: number) => Object.assign(sim.players[i]!.body, { fx, fy });
 
 describe('Spotlight Chase', () => {
   it('awards 10 points once, starts the song, and relights 0.8 s later somewhere else', () => {
@@ -165,21 +166,90 @@ describe('falling', () => {
     const sim = make({ playerCount: 2 });
     sim.step();
     const R = sim.stageRadius;
-    put(sim, 1, R - 20, 0);
-    put(sim, 0, R - 100, 0);
-    sim.setInput(0, { seq: 1, mx: 1, my: 0, dash: true });
+    // On the far side from the light, which would throw p1 off by itself.
+    const side = sim.spots[0]!.x > 0 ? -1 : 1;
+    put(sim, 1, side * (R - 60), 0);
+    put(sim, 0, side * (R - 220), 0);
+    face(sim, 0, side, 0);
+    sim.setInput(0, { seq: 1, go: true });
     const ev = run(sim, 700);
-    expect(only(ev, 'hit')[0]).toMatchObject({ by: 'p0', to: 'p1', dash: true });
+    expect(only(ev, 'hit')[0]).toMatchObject({ by: 'p0', to: 'p1' });
     expect(only(ev, 'fall')).toContainEqual({ e: 'fall', p: 'p1', by: 'p0' });
     expect(sim.players[0]!.stats).toMatchObject({ knockbacks: 1, knockoffs: 1 });
   });
 
-  it('cannot happen by simply walking into the edge for a moment', () => {
+  it('cannot happen by simply running into the edge for a moment', () => {
     const sim = make({ playerCount: 2 });
     sim.step();
     put(sim, 0, sim.stageRadius - 120, 0);
-    sim.setInput(0, { seq: 1, mx: 1, my: 0, dash: false });
+    face(sim, 0, 1, 0);
+    sim.setInput(0, { seq: 1, go: true });
     expect(only(run(sim, 700), 'fall')).toHaveLength(0);
+  });
+});
+
+describe('power-up cards', () => {
+  const nextCard = (sim: Simulation) => {
+    for (let i = 0; i < 30 * 12 && !sim.cards.length; i++) { park(sim); sim.step(); }
+    return sim.cards[0]!;
+  };
+
+  it('keep appearing on stage, in every kind and never too many', () => {
+    const kinds = new Set<string>();
+    for (const playerCount of [2, 8] as const) {
+      const sim = make({ playerCount, durationSec: 180 });
+      const most = playerCount === 8 ? CONFIG.cards.maxLarge : CONFIG.cards.maxSmall;
+      let seen = 0;
+      while (sim.elapsedMs < 120_000) {
+        park(sim);
+        for (const c of only(sim.step(), 'card')) { seen++; kinds.add(c.kind); expect(Math.hypot(c.x, c.y)).toBeLessThan(sim.stageRadius - CONFIG.cards.radius); }
+        expect(sim.cards.length).toBeLessThanOrEqual(most);
+      }
+      expect(seen).toBeGreaterThan(10);
+    }
+    expect([...kinds].sort()).toEqual([...CARD_KINDS].sort());
+  });
+
+  it('go to whoever touches them and wear off after the set time', () => {
+    const sim = make({ playerCount: 2 });
+    const card = nextCard(sim);
+    put(sim, 0, card.x, card.y);
+    expect(only(sim.step(), 'pickup')).toEqual([expect.objectContaining({ p: 'p0', id: card.id, kind: card.kind })]);
+    expect(sim.cards).toHaveLength(0);
+    const left = () => sim.players[0]!.body[`${card.kind}Ms`];
+    expect(left()).toBe(CONFIG.cards.effectMs);
+    expect(sim.players[1]!.body[`${card.kind}Ms`]).toBe(0);
+    for (let t = 0; t < CONFIG.cards.effectMs - 200; t += TICK_MS) { park(sim); sim.step(); }
+    expect(left()).toBeGreaterThan(0);
+    for (let t = 0; t < 300; t += TICK_MS) { park(sim); sim.step(); }
+    expect(left()).toBe(0);
+  });
+
+  it('disappear if nobody wants them', () => {
+    const sim = make({ playerCount: 2 });
+    const { id } = nextCard(sim);
+    const gone: number[] = [];
+    for (let t = 0; t < CONFIG.cards.lifeMs + 100; t += TICK_MS) { park(sim); gone.push(...only(sim.step(), 'cardOff').map((e) => e.id)); }
+    expect(gone).toContain(id);
+  });
+
+  it('lose their effect in a fall', () => {
+    const sim = make({ playerCount: 2 });
+    sim.step();
+    Object.assign(sim.players[0]!.body, { strengthMs: 6000, speedMs: 6000, shieldMs: 6000 });
+    put(sim, 0, sim.stageRadius + 20, 0);
+    run(sim, 1700);
+    expect(sim.players[0]!.body).toMatchObject({ state: 0, strengthMs: 0, speedMs: 0, shieldMs: 0 });
+  });
+
+  it('stay away when the host turned them off, and in sudden death', () => {
+    const without = make({ playerCount: 2, powerUps: false });
+    expect(only(run(without, 20_000), 'card')).toHaveLength(0);
+    const sim = make({ playerCount: 2 });
+    nextCard(sim);
+    sim.beginSuddenDeath(['p0', 'p1']);
+    expect(sim.cards).toHaveLength(0);
+    expect(only(run(sim, 10_000), 'card')).toHaveLength(0);
   });
 });
 
