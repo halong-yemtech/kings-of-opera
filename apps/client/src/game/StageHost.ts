@@ -41,9 +41,7 @@ class StageHost {
   startRound(setup: RoundSetup, localId: string | null, snapshot: Snapshot | null): void {
     this.net = new NetView(setup, localId, {
       send: sendInput,
-      stick: () => controls.stick(),
-      dashWaiting: () => controls.dashWaiting(),
-      dashUsed: () => controls.dashUsed(),
+      go: () => controls.go(),
       started: () => {
         const r = this.room;
         return r?.phase === 'playing' || (r?.phase === 'countdown' && r.phaseEndsAt !== null && clock.now() >= r.phaseEndsAt);

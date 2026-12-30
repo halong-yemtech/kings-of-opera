@@ -176,7 +176,7 @@ function Setup({ room, host }: { room: RoomState; host: boolean }) {
       {row('Light size', <Pick label="Light size" value={s.spotlightSize} disabled={off} onPick={(spotlightSize) => change({ spotlightSize })} options={names({ small: 'Small', medium: 'Medium', large: 'Large' })} />)}
       {row('Running speed', <Pick label="Running speed" value={s.speed} disabled={off} onPick={(speed) => change({ speed })} options={names({ relaxed: 'Relaxed', normal: 'Normal', turbo: 'Turbo' })} />)}
       {row('Knockback', <Pick label="Knockback" value={s.knockback} disabled={off} onPick={(knockback) => change({ knockback })} options={names({ gentle: 'Gentle', normal: 'Normal', wild: 'Wild' })} />)}
-      {row('Dash', <Pick label="Dash" value={s.dash} disabled={off} onPick={(dash) => change({ dash })} options={yesNo} />)}
+      {row('Power-up cards', <Pick label="Power-up cards" value={s.powerUps} disabled={off} onPick={(powerUps) => change({ powerUps })} options={yesNo} />)}
       {row('Sound effects', <Pick label="Sound effects for the room" value={s.soundEffects} disabled={off} onPick={(soundEffects) => change({ soundEffects })} options={yesNo} />, 'For everyone in the room')}
       {s.competition === 'team' && s.playerCount === 3 && row('Boost smaller team', <Pick label="Boost the smaller team's points" value={s.teamBalancing} disabled={off} onPick={(teamBalancing) => change({ teamBalancing })} options={yesNo} />, `Solo player scores \u00d7${1 + CONFIG.teams.balanceStrength}`)}
     </section>

@@ -66,17 +66,17 @@ export class Fx {
     this.scene.tweens.add({ targets: ring, alpha: 0, delay: delay + ms * 0.45, duration: ms * 0.6, onComplete: () => this.drop(ring) });
   }
 
-  impact(x: number, y: number, power: number, dash: boolean): void {
+  impact(x: number, y: number, power: number, big: boolean): void {
     const sy = y * TILT - 42;
-    const big = Math.min(1.25, 0.35 + power / 800);
-    this.stars.explode(this.count(Math.round(3 + power / 90)), x, sy);
-    const pow = this.hold(cutout(this.scene, 'pow', x, sy, 0.1).setDepth(DEPTH.air + 4).setTint(dash ? 0xffd34f : 0xffffff).setAngle(Phaser.Math.Between(0, 60)));
-    this.scene.tweens.add({ targets: pow, scale: big / atlasRes, duration: 90, ease: 'Back.easeOut' });
+    const size = Math.min(1.25, 0.35 + power / 1100);
+    this.stars.explode(this.count(Math.round(3 + power / 130)), x, sy);
+    const pow = this.hold(cutout(this.scene, 'pow', x, sy, 0.1).setDepth(DEPTH.air + 4).setTint(big ? 0xffd34f : 0xffffff).setAngle(Phaser.Math.Between(0, 60)));
+    this.scene.tweens.add({ targets: pow, scale: size / atlasRes, duration: 90, ease: 'Back.easeOut' });
     this.scene.tweens.add({ targets: pow, alpha: 0, delay: 100, duration: 130, onComplete: () => this.drop(pow) });
-    if (dash) this.words(x, sy - 34, Phaser.Math.RND.pick(['BONK!', 'WHAM!', 'OOF!', 'SPLAT!', 'BOING!']), { size: 28, color: '#ffffff', rise: 38, ms: 620, wobble: true });
+    if (big) this.words(x, sy - 34, Phaser.Math.RND.pick(['BONK!', 'WHAM!', 'OOF!', 'SPLAT!', 'BOING!']), { size: 28, color: '#ffffff', rise: 38, ms: 620, wobble: true });
   }
 
-  /** A streak and a puff behind a dash. */
+  /** A streak and a puff behind someone setting off with a speed card. */
   whoosh(x: number, y: number, dx: number, dy: number, color: number): void {
     const s = this.hold(cutout(this.scene, 'streak', x, y * TILT - 34, 1.25).setTint(color).setBlendMode(ADD).setDepth(DEPTH.actors - 2).setRotation(Math.atan2(dy * TILT, dx)));
     this.scene.tweens.add({ targets: s, x: x + dx * 90, y: (y + dy * 90) * TILT - 34, alpha: 0, scaleY: 0, duration: 300, onComplete: () => this.drop(s) });

@@ -1,7 +1,8 @@
+import type { CardKind } from '@spotlight/shared';
 import { useEffect, useRef, type ButtonHTMLAttributes, type ReactNode } from 'react';
 import { audio } from '../audio/AudioEngine.ts';
 import { portrait, type PortraitOptions } from '../art/portrait.ts';
-import { teamBadge } from '../art/props.ts';
+import { cardArt, teamBadge } from '../art/props.ts';
 
 export function Portrait({ id, className = '', ...o }: { id: string; className?: string } & PortraitOptions) {
   return (
@@ -13,6 +14,10 @@ export function Portrait({ id, className = '', ...o }: { id: string; className?:
 
 export const TeamBadge = ({ team, className = '' }: { team: 0 | 1; className?: string }) => (
   <svg className={`badge ${className}`} viewBox="-22 -25 44 50" aria-hidden="true" dangerouslySetInnerHTML={{ __html: teamBadge(team) }} />
+);
+
+export const CardArt = ({ kind }: { kind: CardKind }) => (
+  <svg className="card-art" viewBox="-23 -30 46 60" aria-hidden="true" dangerouslySetInnerHTML={{ __html: cardArt(kind) }} />
 );
 
 type Look = 'gold' | 'paper' | 'velvet' | 'ghost';

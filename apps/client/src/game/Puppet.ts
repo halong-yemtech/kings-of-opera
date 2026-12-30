@@ -35,8 +35,6 @@ export class Puppet {
   /** Smoothed pose values. */
   private s = { lean: 0, squash: 1, armL: 0.15, armR: 0.15, headA: 0, headY: 0, fx: 0, fy: 1 };
   private wasStunned = false;
-  /** Seconds spent standing still. */
-  private still = 0;
 
   constructor(scene: Phaser.Scene, private readonly id: string) {
     const art = artFor(id);
@@ -98,18 +96,15 @@ export class Puppet {
     const falling = b.state === FALLING;
     const fallT = falling ? (CONFIG.respawn.delayMs - b.stateMs) / 1000 : 0;
     const stunned = b.stunMs > 0 && !falling;
-    const dashing = b.dashMs > 0;
+    const sprinting = b.going === 1 && b.speedMs > 0 && !falling;
     const singing = b.singMs > 0 && !falling;
     const dist = Math.hypot(b.x, b.y);
-    const teeter = !falling && !dashing && !stunned && mood === 'play' && dist > stageRadius - 20 && run < 0.45;
+    const teeter = !falling && !b.going && !stunned && mood === 'play' && dist > stageRadius - 20 && run < 0.45;
 
-    // Which way the performer looks. Results always face the house.
-    // Anyone standing around turns to face them too: nobody performs to the back wall.
-    this.still = run > 0.08 || dashing ? 0 : this.still + dt;
-    const rest = this.still > 0.45;
-    const face = ease(rest ? 6 : 14);
-    s.fx += ((mood !== 'play' ? 0 : rest ? b.fx * 0.6 : b.fx) - s.fx) * face;
-    s.fy += ((mood !== 'play' ? 1 : rest ? Math.max(b.fy, 0.45) : b.fy) - s.fy) * face;
+    // Which way the performer looks: always along their arrow. Results face the house.
+    const face = ease(18);
+    s.fx += ((mood === 'play' ? b.fx : 0) - s.fx) * face;
+    s.fy += ((mood === 'play' ? b.fy : 1) - s.fy) * face;
     this.turn(s.fy < (this.away ? -0.4 : -0.55) && !singing && !stunned && !falling);
 
     this.stride += dt * (4 + run * 13) * (run > 0.06 ? 1 : 0);
@@ -139,11 +134,11 @@ export class Puppet {
       armR = 0.35 - step * 0.75 * moving;
       headA = -lean * 0.5 + Math.cos(this.stride) * 0.05;
     }
-    if (dashing) {
-      lean = b.dashX * 0.55;
-      squash = 0.86;
-      armL = b.dashX > 0 ? 1.5 : 0.4;
-      armR = b.dashX > 0 ? 0.4 : 1.5;
+    if (sprinting) {
+      lean = b.fx * 0.42;
+      squash = 0.9;
+      armL = b.fx > 0 ? 1.5 : 0.4;
+      armR = b.fx > 0 ? 0.4 : 1.5;
       lip = 'ouch';
     }
     if (teeter) {

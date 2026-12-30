@@ -1,3 +1,4 @@
+import { CARD_KINDS, type CardKind } from '@spotlight/shared';
 import { both, E, F, G, INK, L, P, R, part, rad, star, lin, type Part } from './draw.ts';
 
 /** Badges are built from strokes so they stay readable at 14 pixels. */
@@ -14,10 +15,24 @@ export const teamBadge = (team: 0 | 1): string => {
   return body + mark;
 };
 
+/** One look per power-up, shared by the stage, the HUD and the help page. */
+export const CARD_COLOR: Record<CardKind, string> = { strength: '#ff5a3c', speed: '#ffc21f', shield: '#38c6f4' };
+export const CARD_NAME: Record<CardKind, string> = { strength: 'Strength', speed: 'Speed', shield: 'Shield' };
+const CARD_MARK: Record<CardKind, string> = {
+  // A raised fist, a lightning bolt and a shield.
+  strength: G('translate(0,1)', P('M-6,8V17H7V8Z', '#fff', 2.4), R(-11, -11, 22, 20, 6, '#fff', 2.6), L('M-5,-10V-2M1,-10V-2M7,-9V-2', INK, 2), P('M-12,0Q-13,-4 -8,-4H1Q4,-4 4,-1T1,2H-5', '#fff', 2.4)),
+  speed: P('M4,-16L-10,3H-1L-4,17L11,-4H2Z', '#fff', 2.8),
+  shield: P('M0,-15Q7,-10 13,-10V1Q12,12 0,17Q-12,12 -13,1V-10Q-7,-10 0,-15Z', '#fff', 2.8) + F('M0,-11V12Q-8,8 -9,0V-7Q-4,-8 0,-11Z', '#bfeaff'),
+};
+export const cardArt = (kind: CardKind): string =>
+  R(-20, -27, 40, 54, 7, '#fff4de', 3.4) + R(-15.5, -22.5, 31, 45, 4.5, CARD_COLOR[kind], 2) + CARD_MARK[kind];
+const card = (kind: CardKind): Part => part([-23, -30, 23, 30], cardArt(kind));
+
 const crowd = (head: string, extra = ''): Part => part([-34, -66, 34, 40], F('M-30,40C-30,10 -18,2 0,2C18,2 30,10 30,40Z', '#fff'), F('M-7,-10H7V8H-7Z', '#fff'), head, extra);
 const HEAD = E(0, -20, 15, 17, '#fff', 0);
 
 export const PROPS: Record<string, Part> = {
+  ...Object.fromEntries(CARD_KINDS.map((k) => [`card.${k}`, card(k)])),
   mic: part([-10, -30, 10, 26], P('M-4,-8H4L3,22H-3Z', '#3a3350', 2.4), E(0, -15, 8.5, 9.5, '#cfd2e6', 2.6), L('M-6,-18H6M-7,-13H7M-3,-23V-7M3,-23V-7', INK, 1.4, 0.55), R(-6, -8, 12, 4.5, 2, '#ffd04a', 2)),
   crown: part([-20, -22, 20, 8], P('M-15,4L-18,-14L-8,-6L0,-19L8,-6L18,-14L15,4Q0,8 -15,4Z', 'url(#pr-gold)', 3), E(0, -2, 3, 3, '#e0304c', 1.8), both(E(9, -2, 2.2, 2.2, '#25b7ff', 1.6))),
   marker: part([-18, -16, 18, 18], P('M-14,-11H14L0,14Z', '#fff', 4)),
@@ -27,6 +42,9 @@ export const PROPS: Record<string, Part> = {
   // White shapes below are tinted in the game.
   note1: part([-14, -24, 18, 14], G('rotate(8)', P('M2,6V-20C10,-17 14,-12 11,-3C10,-8 8,-10 5,-11V7C5,14 -10,14 -9,6C-8,0 0,0 2,3Z', '#fff', 2.6))),
   note2: part([-20, -22, 20, 16], P('M-8,8V-14L14,-19V4C14,11 1,11 2,3.5C3,-1 8,-1 10,1V-9L-4,-6V9C-4,16 -17,16 -16,9C-15,4 -10,4 -8,6Z', '#fff', 2.6)),
+  // Drawn pointing right, a little way out from the feet, then turned with the performer.
+  aim: part([-2, -16, 70, 16], P('M42,-12L65,0L42,12L47,0Z', '#fff', 3.4)),
+  aimMe: part([-2, -20, 122, 20], P('M42,-16L74,0L42,16L49,0Z', '#fff', 4), F('M80,-10L97,0L80,10L84,0Z', '#fff', 0.75), F('M102,-7L115,0L102,7L105,0Z', '#fff', 0.45)),
   star: part([-17, -17, 17, 17], P(star(0, 0, 14, 6.4), '#fff', 2.6)),
   spark: part([-16, -16, 16, 16], F('M0,-15Q1.5,-1.5 15,0Q1.5,1.5 0,15Q-1.5,1.5 -15,0Q-1.5,-1.5 0,-15Z', '#fff')),
   confetti: part([-7, -5, 7, 5], F('M-6,-4H6V4H-6Z', '#fff')),

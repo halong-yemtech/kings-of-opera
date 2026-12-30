@@ -1,7 +1,7 @@
 import {
-  ACTIVE, BENCHED, BotBrain, CHARACTERS, CONFIG, DEFAULT_SETTINGS, FLAG_FROZEN, KIND_FROM_CODE, Rng, SNAP_ACK, SNAP_FLAGS,
+  ACTIVE, BENCHED, BotBrain, CARD_KINDS, CHARACTERS, CONFIG, DEFAULT_SETTINGS, FLAG_FROZEN, KIND_FROM_CODE, Rng, SNAP_ACK, SNAP_FLAGS,
   SNAP_SCORE, Simulation, TICK_MS, bodyFromTuple, clamp, collideBodies, lerp, randomSeed, stepBody, tuningFor,
-  type Body, type MoveTuning, type PlayerInput, type RoundSetup, type SimEvent, type Snapshot, type SpotKind,
+  type Body, type CardKind, type MoveTuning, type PlayerInput, type RoundSetup, type SimEvent, type Snapshot, type SpotKind,
 } from '@spotlight/shared';
 
 export interface LightFrame {
@@ -10,12 +10,14 @@ export interface LightFrame {
   /** [player index, 0..1] for everyone currently capturing. */
   progress: [number, number][];
 }
+export interface CardFrame { id: number; x: number; y: number; kind: CardKind; lifeMs: number }
 /** Everything the stage needs to draw one frame. */
 export interface Frame {
   actors: Body[];
   scores: number[];
   teamScores: [number, number];
   lights: LightFrame[];
+  cards: CardFrame[];
   events: SimEvent[];
   leftMs: number;
   frozen: boolean;
@@ -29,15 +31,14 @@ export interface GameView {
 
 export interface Link {
   send(input: PlayerInput): void;
-  stick(): { x: number; y: number };
-  dashWaiting(): boolean;
-  dashUsed(): void;
+  /** Whether the button is down. Read exactly once per tick. */
+  go(): boolean;
   /** True once play has begun on the server clock, even if the first live snapshot is still in flight. */
   started(): boolean;
 }
 
 /** These matter the moment they arrive. Other events wait so they line up with interpolated motion. */
-const URGENT = new Set<SimEvent['e']>(['spot', 'spotOff', 'capture', 'hold', 'blast', 'sudden', 'over']);
+const URGENT = new Set<SimEvent['e']>(['spot', 'spotOff', 'capture', 'hold', 'blast', 'sudden', 'over', 'card', 'cardOff']);
 const involves = (e: SimEvent, id: string): boolean =>
   ('p' in e && e.p === id) || (e.e === 'hit' && (e.by === id || e.to === id));
 
@@ -60,7 +61,7 @@ export class NetView implements GameView {
   private acc = 0;
   /** World as predicted for the local tick: [me at `local`, others pushed along their last velocity]. */
   private world: Body[] = [];
-  private lastStick = { x: 0, y: 0 };
+  private lastGo = false;
   /** What is left of the last correction, eased out instead of snapping. */
   private errX = 0;
   private errY = 0;
@@ -95,10 +96,8 @@ export class NetView implements GameView {
 
   onEvents(t: number, events: readonly SimEvent[]): void {
     for (const e of events) {
-      if (URGENT.has(e.e) || (this.localId && involves(e, this.localId))) {
-        // Our own dash was already shown when the button was pressed.
-        if (!(e.e === 'dash' && e.p === this.localId && this.pending.length > 0)) this.ready.push(e);
-      } else this.queue.push({ t, e });
+      if (URGENT.has(e.e) || (this.localId && involves(e, this.localId))) this.ready.push(e);
+      else this.queue.push({ t, e });
     }
   }
 
@@ -119,15 +118,13 @@ export class NetView implements GameView {
     if (Math.hypot(dx, dy) > 130) { this.errX = 0; this.errY = 0; } else { this.errX += dx; this.errY += dy; }
   }
 
-  private advance(input: PlayerInput): boolean {
-    const me = this.world[this.local]!;
-    const dashed = stepBody(me, input, this.tuning, TICK_MS);
+  private advance(input: PlayerInput): void {
+    stepBody(this.world[this.local]!, input, this.tuning, TICK_MS);
     this.world.forEach((b, i) => {
       if (i !== this.local && b.state === ACTIVE) { b.x += (b.vx * TICK_MS) / 1000; b.y += (b.vy * TICK_MS) / 1000; }
     });
     const teams = this.setup.settings.competition === 'team';
     collideBodies(this.world, (i, j) => (i !== this.local && j !== this.local) || (teams && this.setup.players[i]!.team === this.setup.players[j]!.team), this.tuning, () => true);
-    return dashed;
   }
 
   private canAct(): boolean {
@@ -140,15 +137,11 @@ export class NetView implements GameView {
     this.acc = Math.min(this.acc + dtMs, TICK_MS * 5);
     while (this.acc >= TICK_MS) {
       this.acc -= TICK_MS;
-      const me = this.world[this.local]!;
-      this.lastStick = this.link.stick();
-      const canDash = this.tuning.dash && me.state === ACTIVE && me.dashCdMs <= 0 && me.stunMs <= 0;
-      const dash = canDash && this.link.dashWaiting();
-      if (dash) this.link.dashUsed();
-      const input: PlayerInput = { seq: ++this.seq, mx: this.lastStick.x, my: this.lastStick.y, dash };
+      this.lastGo = this.link.go();
+      const input: PlayerInput = { seq: ++this.seq, go: this.lastGo };
       this.link.send(input);
       this.pending.push(input);
-      if (this.advance(input)) this.ready.push({ e: 'dash', p: this.localId! });
+      this.advance(input);
     }
   }
 
@@ -159,13 +152,13 @@ export class NetView implements GameView {
     while (this.queue.length && this.queue[0]!.t <= at) this.ready.push(this.queue.shift()!.e);
     const events = this.ready;
     this.ready = [];
-    if (!latest) return { actors: [], scores: [], teamScores: [0, 0], lights: [], events, leftMs: this.setup.settings.durationSec * 1000, frozen: true };
+    if (!latest) return { actors: [], scores: [], teamScores: [0, 0], lights: [], cards: [], events, leftMs: this.setup.settings.durationSec * 1000, frozen: true };
 
     const actors = this.interpolate(at);
     if (this.local >= 0 && this.world[this.local]) {
-      // Draw between ticks by stepping a copy, so the stick never feels late.
+      // Draw between ticks by stepping a copy, so the spin and the start of a run look smooth.
       const me = { ...this.world[this.local]! };
-      if (this.canAct() && me.state === ACTIVE) stepBody(me, { mx: this.lastStick.x, my: this.lastStick.y, dash: false }, this.tuning, this.acc);
+      if (this.canAct() && me.state === ACTIVE) stepBody(me, { go: this.lastGo }, this.tuning, this.acc);
       const ease = Math.exp(-dtMs / 85);
       this.errX *= ease;
       this.errY *= ease;
@@ -180,6 +173,7 @@ export class NetView implements GameView {
       scores: latest.p.map((p) => p[SNAP_SCORE]!),
       teamScores: latest.ts,
       lights: latest.s.map(lightFromTuple),
+      cards: latest.c.map(cardFromTuple),
       leftMs: Math.max(0, latest.left - since),
       frozen: !running,
     };
@@ -224,6 +218,8 @@ function lightFromTuple(t: readonly number[]): LightFrame {
   };
 }
 
+const cardFromTuple = (t: readonly number[]): CardFrame => ({ id: t[0]!, x: t[1]!, y: t[2]!, kind: CARD_KINDS[t[3]!]!, lifeMs: t[4]! });
+
 /** Bots putting on a show behind the menus. Runs entirely on this device. */
 export class AttractView implements GameView {
   readonly local = -1;
@@ -264,7 +260,7 @@ export class AttractView implements GameView {
         if (b.state === BENCHED || Math.hypot(b.x - p.x, b.y - p.y) > 140) return { ...b };
         return { ...b, x: lerp(p.x, b.x, k), y: lerp(p.y, b.y, k) };
       }),
-      scores: this.sim.players.map((p) => p.score), teamScores: [0, 0], lights: snap.s.map(lightFromTuple), events, leftMs: 180_000, frozen: false,
+      scores: this.sim.players.map((p) => p.score), teamScores: [0, 0], lights: snap.s.map(lightFromTuple), cards: snap.c.map(cardFromTuple), events, leftMs: 180_000, frozen: false,
     };
   }
 }

@@ -1,23 +1,35 @@
-import { CONFIG } from '@spotlight/shared';
+import { CARD_KINDS, CONFIG, type CardKind } from '@spotlight/shared';
+import { CARD_NAME } from '../art/props.ts';
 import { audio } from '../audio/AudioEngine.ts';
 import { useApp } from '../state/store.ts';
 import type { Prefs } from '../state/prefs.ts';
-import { Modal, Pick, Portrait } from './bits.tsx';
+import { CardArt, Modal, Pick, Portrait } from './bits.tsx';
 import { MODES } from './Lobby.tsx';
+
+const CARD_LINE: Record<CardKind, string> = {
+  strength: 'You push much harder.',
+  speed: 'You run faster, which also makes you hit harder.',
+  shield: 'Pushes barely move you.',
+};
 
 export function Help({ onClose }: { onClose: () => void }) {
   return (
     <Modal title="How to play" onClose={onClose} className="help">
       <ol className="steps">
         <li><Portrait id="rosalba" pose="sing" /><p><strong>Get in the light.</strong> Stand inside the glowing circle for a third of a second and it{'\u2019'}s yours.</p></li>
-        <li><Portrait id="bombo" eyes="hurt" mouth="ouch" /><p><strong>Shove everyone else.</strong> Run into rivals to push them. Dash into them to send them flying.</p></li>
+        <li><Portrait id="bombo" eyes="hurt" mouth="ouch" /><p><strong>Shove everyone else.</strong> Run into a rival and you both bounce away. Whoever was running faster pushes harder.</p></li>
         <li><Portrait id="ribbit" mouth="ouch" /><p><strong>Mind the edge.</strong> Fall in the orchestra pit and you{'\u2019'}re out for {CONFIG.respawn.delayMs / 1000} seconds.</p></li>
       </ol>
       <h3>Controls</h3>
       <dl className="keys">
-        <dt>Keyboard</dt><dd><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> or arrow keys to run, <kbd>Space</kbd> to dash</dd>
-        <dt>Phone or tablet</dt><dd>Left thumb to run, right thumb to dash. Turn it sideways for more room.</dd>
-        <dt>Dash</dt><dd>Recharges in {CONFIG.dash.cooldownMs / 1000} seconds. Aim it: a missed dash can carry you off the edge.</dd>
+        <dt>Aim</dt><dd>You never stop turning. The arrow at your feet shows which way you{'\u2019'}re facing.</dd>
+        <dt>Keyboard</dt><dd>Hold <kbd>Space</kbd> to run where the arrow points. Tap it for a short step.</dd>
+        <dt>Phone or tablet</dt><dd>Press and hold anywhere to run. Turn it sideways for more room.</dd>
+        <dt>After a push</dt><dd>Your run is over. Let go, wait for the right moment and press again.</dd>
+      </dl>
+      <h3>Power-up cards</h3>
+      <p className="note">Cards appear around the stage. Run over one to use it for {CONFIG.cards.effectMs / 1000} seconds. Falling off ends it early.</p>
+      <dl className="keys card-list">{CARD_KINDS.map((k) => <div key={k}><dt><CardArt kind={k} /> {CARD_NAME[k]}</dt><dd>{CARD_LINE[k]}</dd></div>)}
       </dl>
       <h3>Modes</h3>
       <dl className="keys">{MODES.map((m) => <div key={m.id}><dt>{m.name}</dt><dd>{m.line}</dd></div>)}</dl>

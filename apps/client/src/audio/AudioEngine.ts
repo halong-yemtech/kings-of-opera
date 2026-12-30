@@ -1,4 +1,4 @@
-import type { CharacterInfo } from '@spotlight/shared';
+import type { CardKind, CharacterInfo } from '@spotlight/shared';
 import type { Prefs } from '../state/prefs.ts';
 
 type Bus = 'effects' | 'voices' | 'crowd' | 'music';
@@ -266,21 +266,34 @@ class AudioEngine {
     if (golden) [1319, 1661, 1976, 2637].forEach((f, i) => this.tone({ type: 'triangle', from: f, at: 0.07 + i * 0.06, ms: 330, gain: 0.1, pan }));
   }
 
-  hit(power: number, dash: boolean, pan: number): void {
+  hit(power: number, big: boolean, pan: number): void {
     if (!this.on) return;
     const now = this.ctx!.currentTime;
     // Pile-ups land many hits together. A few are enough.
-    if (now - this.lastHit < 0.045 && !dash) return;
+    if (now - this.lastHit < 0.045) return;
     this.lastHit = now;
-    const k = Math.min(1, power / 700);
+    const k = Math.min(1, power / 1000);
     this.tone({ from: 170 + 90 * k, to: 48, ms: 110 + 90 * k, gain: 0.26 + 0.34 * k, pan });
     this.hiss({ type: 'lowpass', from: 1500 + 1500 * k, to: 280, ms: 80 + 60 * k, gain: 0.16 + 0.24 * k, pan });
-    if (dash) this.tone({ type: 'triangle', from: 210, to: 620, at: 0.05, ms: 230, gain: 0.17, pan });
+    if (big) this.tone({ type: 'triangle', from: 210, to: 620, at: 0.05, ms: 230, gain: 0.17, pan });
   }
 
-  dash(pan: number, mine: boolean): void {
+  /** Somebody sets off. Happens constantly, so it stays soft. */
+  run(pan: number, mine: boolean, fast: boolean): void {
     if (!this.on) return;
-    this.hiss({ type: 'bandpass', from: 480, to: 3300, q: 1.6, ms: 210, gain: mine ? 0.34 : 0.13, attack: 0.03, pan });
+    this.hiss({ type: 'bandpass', from: 420, to: fast ? 3300 : 1700, q: 1.6, ms: fast ? 210 : 130, gain: mine ? 0.2 : 0.05, attack: 0.02, pan });
+  }
+
+  /** A card flipping onto the stage. */
+  card(pan: number): void {
+    if (!this.on) return;
+    this.hiss({ type: 'highpass', from: 3000, ms: 60, gain: 0.1, pan });
+    this.tone({ type: 'triangle', from: 660, to: 990, at: 0.03, ms: 130, gain: 0.09, pan });
+  }
+  pickup(kind: CardKind, mine: boolean, pan: number): void {
+    if (!this.on) return;
+    const notes = { strength: [196, 247, 294], speed: [784, 1047, 1568], shield: [523, 659, 784] }[kind];
+    notes.forEach((f, i) => this.tone({ type: kind === 'strength' ? 'sawtooth' : 'triangle', from: f, at: i * 0.055, ms: 210, gain: mine ? 0.17 : 0.06, pan }));
   }
 
   fall(pan: number): void {

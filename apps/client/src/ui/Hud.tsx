@@ -1,15 +1,16 @@
 import { useEffect, useRef, useState, type CSSProperties, type PointerEvent as Ptr } from 'react';
-import { BENCHED, CONFIG, TEAMS, getCharacter } from '@spotlight/shared';
+import { ACTIVE, BENCHED, CARD_KINDS, CONFIG, TEAMS, getCharacter } from '@spotlight/shared';
+import { CARD_COLOR, CARD_NAME } from '../art/props.ts';
 import { audio } from '../audio/AudioEngine.ts';
 import { controls } from '../game/controls.ts';
 import { stageHost } from '../game/StageHost.ts';
 import { leaveRoom } from '../net/connection.ts';
 import { useApp, useMe } from '../state/store.ts';
-import { Button, Icon, Modal, Portrait, TeamBadge, useFrame } from './bits.tsx';
+import { Button, CardArt, Icon, Modal, Portrait, TeamBadge, useFrame } from './bits.tsx';
 
 const clockText = (s: number): string => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 
-/** Does this device have a touch screen worth showing thumb controls on? */
+/** Does this device have a touch screen worth showing a run button on? */
 function useTouch(): boolean {
   const [touch, setTouch] = useState(() => matchMedia('(pointer: coarse)').matches);
   useEffect(() => {
@@ -34,6 +35,7 @@ export function Hud() {
   const benched = local >= 0 && hud.sudden && frame?.actors[local]?.state === BENCHED;
   return (
     <div className={`hud ${urgent ? 'urgent' : ''}`}>
+      {local >= 0 && touch && <TouchZone />}
       <div className="clock" role="timer" aria-label="Time left">
         <strong>{hud.sudden ? 'SUDDEN DEATH' : clockText(room.phase === 'countdown' ? setup.settings.durationSec : hud.seconds)}</strong>
         {rounds > 1 && <span>Round {setup.round} of {rounds}</span>}
@@ -46,7 +48,12 @@ export function Hud() {
       )}
       {room.phase === 'curtain' && <div className="banner"><strong>Curtain!</strong></div>}
       {local < 0 && <p className="watching">{me ? 'You\u2019re watching. Your spot opens up in the next match.' : 'Watching'}</p>}
-      {local >= 0 && (touch ? <Thumbs dash={setup.settings.dash} /> : setup.settings.dash && <DashMeter />)}
+      {local >= 0 && (
+        <div className="deck">
+          <Effects local={local} />
+          {!touch && <p className="go-hint"><kbd>Space</kbd> Hold to run where your arrow points</p>}
+        </div>
+      )}
     </div>
   );
 }
@@ -124,82 +131,49 @@ function Tools() {
   );
 }
 
-/** Dash charge from 0 to 1, read straight from the predicted body so it reacts at once. */
-const charge = (): number => {
-  const b = stageHost.net ? stageHost.frame?.actors[stageHost.net.local] : undefined;
-  return b ? 1 - b.dashCdMs / CONFIG.dash.cooldownMs : 1;
-};
-
-function DashMeter() {
-  const ref = useRef<HTMLDivElement>(null);
+/** Card effects running on this player, read straight from the predicted body. */
+function Effects({ local }: { local: number }) {
+  const ref = useRef<HTMLUListElement>(null);
   useFrame(() => {
-    const k = charge();
-    ref.current?.style.setProperty('--k', String(k));
-    ref.current?.classList.toggle('full', k >= 1);
+    const b = stageHost.frame?.actors[local];
+    CARD_KINDS.forEach((kind, i) => {
+      const el = ref.current?.children[i] as HTMLElement | undefined;
+      const left = b?.state === ACTIVE ? b[`${kind}Ms`] : 0;
+      el?.classList.toggle('on', left > 0);
+      el?.style.setProperty('--k', String(left / CONFIG.cards.effectMs));
+    });
   });
-  return <div className="dash-meter" ref={ref}><kbd>Space</kbd><div><i /></div><b>Dash</b></div>;
+  return (
+    <ul className="effects" ref={ref} aria-hidden="true">
+      {CARD_KINDS.map((kind) => (
+        <li key={kind} data-kind={kind} style={{ '--c': CARD_COLOR[kind] } as CSSProperties}><CardArt kind={kind} /><div><b>{CARD_NAME[kind]}</b><i /></div></li>
+      ))}
+    </ul>
+  );
 }
 
-function Thumbs({ dash }: { dash: boolean }) {
-  const pad = useRef<HTMLDivElement>(null);
-  const base = useRef<HTMLDivElement>(null);
-  const knob = useRef<HTMLDivElement>(null);
-  const button = useRef<HTMLButtonElement>(null);
-  /** Which finger owns the stick, so the other thumb can dash at the same time. */
-  const held = useRef<{ id: number; x: number; y: number } | null>(null);
-  const REACH = 52;
-
-  useEffect(() => () => controls.setStick(0, 0), []);
-  useFrame(() => {
-    const k = charge();
-    button.current?.style.setProperty('--k', String(k));
-    button.current?.classList.toggle('full', k >= 1);
-  });
-
-  const place = (x: number, y: number, kx: number, ky: number): void => {
-    base.current!.style.transform = `translate(${x}px, ${y}px)`;
-    knob.current!.style.transform = `translate(${kx}px, ${ky}px)`;
-  };
+/** On touch screens the whole stage is the button. The round one only shows where a thumb might rest. */
+function TouchZone() {
+  const button = useRef<HTMLDivElement>(null);
+  const fingers = useRef(new Set<number>());
+  useEffect(() => () => controls.release(), []);
   const down = (e: Ptr): void => {
-    if (held.current) return;
     e.preventDefault();
-    pad.current!.setPointerCapture(e.pointerId);
-    const box = pad.current!.getBoundingClientRect();
-    // The stick appears under the thumb, wherever it lands.
-    held.current = { id: e.pointerId, x: e.clientX, y: e.clientY };
-    base.current!.classList.add('on');
-    place(e.clientX - box.left, e.clientY - box.top, 0, 0);
-  };
-  const move = (e: Ptr): void => {
-    const h = held.current;
-    if (!h || h.id !== e.pointerId) return;
-    let dx = e.clientX - h.x;
-    let dy = e.clientY - h.y;
-    const d = Math.hypot(dx, dy);
-    if (d > REACH) { dx *= REACH / d; dy *= REACH / d; }
-    knob.current!.style.transform = `translate(${dx}px, ${dy}px)`;
-    // Small dead zone, then full speed well before the rim.
-    const k = d < 7 ? 0 : Math.min(1, (d - 7) / 26);
-    controls.setStick(d ? (dx / Math.min(d, REACH)) * k : 0, d ? (dy / Math.min(d, REACH)) * k : 0);
+    e.currentTarget.setPointerCapture(e.pointerId);
+    fingers.current.add(e.pointerId);
+    button.current!.classList.add('on');
+    controls.press();
   };
   const up = (e: Ptr): void => {
-    if (held.current?.id !== e.pointerId) return;
-    held.current = null;
-    controls.setStick(0, 0);
-    base.current!.classList.remove('on');
-    base.current!.style.transform = '';
-    knob.current!.style.transform = '';
+    fingers.current.delete(e.pointerId);
+    if (fingers.current.size) return;
+    button.current!.classList.remove('on');
+    controls.release();
   };
   return (
-    <>
-      <div className="stick-zone" ref={pad} onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up} onContextMenu={(e) => e.preventDefault()} data-testid="stick">
-        <div className="stick" ref={base}><div ref={knob} /></div>
-      </div>
-      {dash && (
-        <button type="button" className="dash-btn" ref={button} aria-label="Dash" data-testid="dash" onContextMenu={(e) => e.preventDefault()}
-          onPointerDown={(e) => { e.preventDefault(); controls.pressDash(); }}><span>Dash</span></button>
-      )}
-    </>
+    <div className="go-zone" role="button" aria-label="Hold to run" data-testid="go" onPointerDown={down} onPointerUp={up} onPointerCancel={up} onContextMenu={(e) => e.preventDefault()}>
+      <div className="go-btn" ref={button}><span>Run</span></div>
+    </div>
   );
 }
 
@@ -208,6 +182,7 @@ export function Countdown() {
   const { setup, session } = useApp();
   const [n, setN] = useState(4);
   const last = useRef(4);
+  const touch = useTouch();
   useFrame(() => {
     const left = stageHost.countdownLeft();
     const next = left <= 0 ? 0 : Math.ceil(left / 1000);
@@ -218,7 +193,7 @@ export function Countdown() {
   return (
     <div className="countdown" role="status">
       <strong key={n}>{n > 3 ? 'Places!' : n === 0 ? 'GO!' : n}</strong>
-      {mine && <p>{team ? <><TeamBadge team={team.id} /> You{'\u2019'}re on {team.name}</> : <>You{'\u2019'}re {getCharacter(mine.avatar).name}</>}</p>}
+      {mine && <p>{team ? <><TeamBadge team={team.id} /> You{'\u2019'}re on {team.name}</> : <>You{'\u2019'}re {getCharacter(mine.avatar).name}</>}{touch && <small>Press and hold anywhere to run where your arrow points</small>}</p>}
     </div>
   );
 }
