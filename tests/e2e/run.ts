@@ -44,6 +44,8 @@ class Player {
     const context = await browser.newContext({ viewport: { width: 760, height: 430 }, ...options });
     // Light picture detail: these browsers have no graphics card.
     await context.addInitScript(() => { if (!localStorage.getItem('spotlight.prefs')) localStorage.setItem('spotlight.prefs', '{"quality":"low"}'); });
+    // tsx wraps named functions in this helper, which does not exist inside a page.
+    await context.addInitScript({ content: 'globalThis.__name = (f) => f;' });
     const page = await context.newPage();
     page.on('pageerror', (e) => problems.push(`${name}: ${e.message}`));
     page.setDefaultTimeout(20_000);
@@ -90,25 +92,39 @@ const setup = (code: string, host: Player, patch: Partial<GameSettings>): void =
 /** Skip to the last moment of the round. */
 const skipToEnd = (code: string): void => { serverRoom(code).sim!.leftMs = 400; };
 
-/** Steer with real key presses until this performer has captured a light. */
+/**
+ * Play with the space bar until this performer has captured a light. Runs inside
+ * the page, because timing a press needs the arrow exactly as the player sees it.
+ */
 async function chase(code: string, p: Player): Promise<void> {
-  const sim = serverRoom(code).sim!;
-  const me = sim.players[seatOf(code, p)]!;
-  const held = new Set<string>();
-  const press = async (key: string, on: boolean): Promise<void> => {
-    if (on === held.has(key)) return;
-    if (on) { held.add(key); await p.page.keyboard.down(key); } else { held.delete(key); await p.page.keyboard.up(key); }
-  };
+  const me = serverRoom(code).sim!.players[seatOf(code, p)]!;
   const from = me.stats.captures;
-  await until(`${p.name} captures a light`, async () => {
-    const s = sim.spots[0];
-    const dx = s ? s.x - me.body.x : 0;
-    const dy = s ? s.y - me.body.y : 0;
-    await press('KeyD', dx > 25); await press('KeyA', dx < -25);
-    await press('ArrowDown', dy > 25); await press('ArrowUp', dy < -25);
-    return me.stats.captures > from;
-  }, 15_000);
-  for (const k of [...held]) await press(k, false);
+  await p.page.evaluate(() => {
+    const { stageHost } = window.spotlight;
+    let down = false;
+    let last = 0;
+    const press = (on: boolean): void => {
+      if (on === down) return;
+      down = on;
+      window.dispatchEvent(new KeyboardEvent(on ? 'keydown' : 'keyup', { code: 'Space', cancelable: true }));
+    };
+    window.steering = true;
+    requestAnimationFrame(function steer(now) {
+      if (!window.steering) { press(false); return; }
+      requestAnimationFrame(steer);
+      const frame = Math.min(0.2, (now - last) / 1000);
+      last = now;
+      const b = stageHost.frame?.actors[stageHost.net?.local];
+      const light = stageHost.frame?.lights[0];
+      if (!b || !light || (b.held && !b.going)) { press(false); return; }
+      const dx = light.x - b.x;
+      const dy = light.y - b.y;
+      if (b.going) { press(dx * b.fx + dy * b.fy > 45); return; }
+      const off = Math.atan2(dy, dx) - Math.atan2(b.fy, b.fx);
+      press(Math.hypot(dx, dy) > light.r * 0.5 && Math.abs(Math.atan2(Math.sin(off), Math.cos(off))) < Math.max(0.12, frame * 1.8));
+    });
+  });
+  try { await until(`${p.name} captures a light`, () => me.stats.captures > from, 25_000); } finally { await p.page.evaluate(() => { window.steering = false; }); }
 }
 
 const scenarios: Record<string, () => Promise<void>> = {
@@ -195,30 +211,66 @@ const scenarios: Record<string, () => Promise<void>> = {
     await until('the new host can change settings', () => serverRoom(code).settings.competition === 'team');
   },
 
-  async 'two thumbs can run and dash at the same time on a phone'() {
+  async 'the space bar runs where the arrow points, and nothing else steers'() {
+    const host = await Player.open('Eve');
+    const code = await host.create();
+    setup(code, host, { playerCount: 2, botLevel: 'easy' });
+    await host.start();
+    await host.phase('playing');
+    const sim = serverRoom(code).sim!;
+    const b = bodyOf(code, host);
+    const rival = sim.players[1 - seatOf(code, host)]!.body;
+    // Out of the way: this one is about the controls.
+    const clear = (): void => { Object.assign(rival, { x: 0, y: sim.stageRadius - 40, vx: 0, vy: 0 }); };
+    const angle = (): number => Math.atan2(b.fy, b.fx);
+
+    const before = { x: b.x, y: b.y, a: angle() };
+    for (const key of ['KeyW', 'KeyD', 'ArrowLeft']) await host.page.keyboard.down(key);
+    for (let n = 0; n < 6; n++) { clear(); await pause(50); }
+    assert(Math.hypot(b.x - before.x, b.y - before.y) < 1, 'direction keys do nothing');
+    assert(Math.abs(angle() - before.a) > 0.3, 'the performer keeps turning');
+
+    await until('the performer faces the middle', () => { clear(); return b.x * b.fx + b.y * b.fy < -0.95 * Math.hypot(b.x, b.y); });
+    await host.page.keyboard.down('Space');
+    await until('the run starts', () => { clear(); return b.going === 1; }, 2000);
+    const aim = { x: b.fx, y: b.fy };
+    await pause(250);
+    assert.deepEqual({ x: b.fx, y: b.fy }, aim, 'the direction is locked while running');
+    assert(b.vx * aim.x + b.vy * aim.y > 200, 'the run goes the way the arrow pointed');
+    await host.page.keyboard.up('Space');
+    await until('letting go ends the run', () => { clear(); return b.going === 0; }, 2000);
+
+    sim.cards.push({ id: 900, kind: 'speed', x: b.x, y: b.y, lifeMs: 9000 }, { id: 901, kind: 'shield', x: -90, y: 60, lifeMs: 9000 });
+    await host.page.locator('.effects [data-kind="speed"]').waitFor({ state: 'visible' });
+    assert.equal(await host.page.locator('.effects [data-kind="strength"]').isVisible(), false);
+    await host.page.screenshot({ path: path.join(output, 'cards.png') });
+    b.speedMs = 60;
+    await host.page.locator('.effects [data-kind="speed"]').waitFor({ state: 'hidden' });
+  },
+
+  async 'on a phone, pressing anywhere runs and letting go stops'() {
     const host = await Player.open('Eli', PHONE);
     const code = await host.create();
     setup(code, host, { playerCount: 2, botLevel: 'easy' });
     await host.start();
     await host.phase('playing');
-    const stick = (await host.page.getByTestId('stick').boundingBox())!;
-    const dash = (await host.page.getByTestId('dash').boundingBox())!;
     const cdp = await host.page.context().newCDPSession(host.page);
     const touch = (type: string, points: { x: number; y: number; id: number }[]) => cdp.send('Input.dispatchTouchEvent', { type: type as any, touchPoints: points });
     const b = bodyOf(code, host);
-    const dir = b.x > 0 ? -1 : 1;
-    const thumb = { x: stick.x + 110, y: stick.y + stick.height / 2, id: 1 };
-    await touch('touchStart', [thumb]);
-    await touch('touchMove', [{ ...thumb, x: thumb.x + dir * 50 }]);
-    await until('the stick moves the performer', () => b.vx * dir > 100);
-    const button = { x: dash.x + dash.width / 2, y: dash.y + dash.height / 2, id: 2 };
-    await touch('touchStart', [{ ...thumb, x: thumb.x + dir * 50 }, button]);
-    await until('the dash fires while the stick is held', () => serverRoom(code).sim!.players[seatOf(code, host)]!.body.dashCdMs > 0);
-    const input = serverRoom(code).sim!.players[seatOf(code, host)]!.input;
-    assert(input.mx * dir > 0.5, 'the stick stays held through the dash');
-    await touch('touchEnd', []);
-    assert.deepEqual(await host.page.evaluate(() => [window.scrollX, window.scrollY, window.visualViewport.scale]), [0, 0, 1], 'the page neither scrolls nor zooms');
+    const left = { x: 180, y: 220, id: 1 };
+    const right = { x: 640, y: 290, id: 2 };
+    await touch('touchStart', [left]);
+    await until('a thumb on the stage starts a run', () => b.going === 1, 3000);
+    await touch('touchStart', [left, right]);
+    // Leaving a finger out of the list lifts it.
+    await touch('touchMove', [left]);
     await host.page.screenshot({ path: path.join(output, 'phone.png') });
+    assert.equal(await host.page.locator('.go-btn.on').count(), 1, 'the other thumb still holds the run');
+    await touch('touchEnd', []);
+    await until('lifting the last thumb ends the run', () => b.going === 0, 3000);
+    assert.deepEqual(await host.page.evaluate(() => [window.scrollX, window.scrollY, window.visualViewport.scale]), [0, 0, 1], 'the page neither scrolls nor zooms');
+    await host.page.getByRole('button', { name: 'Leave match' }).tap();
+    await host.page.getByText('Leave the match?').waitFor();
   },
 
   async 'every size and format can be set up from the lobby, and settings reach a second room only if asked'() {

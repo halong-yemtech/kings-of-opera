@@ -19,7 +19,7 @@ if (process.argv[1]?.endsWith('simulate.ts')) {
   const rows: Record<string, unknown>[] = [];
   for (const mode of ['chase', 'hold', 'double'] as GameMode[]) for (const playerCount of PLAYER_COUNTS) {
     const N = 8;
-    const sum = { captures: 0, falls: 0, hits: 0, dashes: 0, sudden: 0, top: 0, ms: 0 };
+    const sum = { captures: 0, falls: 0, hits: 0, cards: 0, sudden: 0, top: 0, ms: 0 };
     for (let s = 1; s <= N; s++) {
       const t0 = performance.now();
       const { sim, events } = playBots({ ...DEFAULT_SETTINGS, mode, playerCount }, s, ['normal']);
@@ -28,12 +28,12 @@ if (process.argv[1]?.endsWith('simulate.ts')) {
         if (e.e === 'capture') sum.captures++;
         if (e.e === 'fall') sum.falls++;
         if (e.e === 'hit') sum.hits++;
-        if (e.e === 'dash') sum.dashes++;
+        if (e.e === 'pickup') sum.cards++;
         if (e.e === 'sudden') sum.sudden++;
       }
       sum.top += Math.max(...sim.players.map((p) => p.score));
     }
-    rows.push({ mode, playerCount, captures: sum.captures / N, topScore: sum.top / N, hits: sum.hits / N, falls: sum.falls / N, dashes: sum.dashes / N, suddenDeaths: `${sum.sudden}/${N}`, msPerTick: +(sum.ms / N).toFixed(4) });
+    rows.push({ mode, playerCount, captures: sum.captures / N, topScore: sum.top / N, hits: sum.hits / N, falls: sum.falls / N, cards: sum.cards / N, suddenDeaths: `${sum.sudden}/${N}`, msPerTick: +(sum.ms / N).toFixed(4) });
   }
   console.table(rows);
   const wins: Record<string, number> = { easy: 0, normal: 0, hard: 0 };
