@@ -80,7 +80,7 @@ describe('over real sockets', () => {
     await until(() => a.room.phase === 'playing' && b.room.phase === 'playing');
     b.raw('game:snapshot', { p: [[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 9999]] });
     b.raw('game:events', { ev: [{ e: 'capture', p: 'me', pts: 9999 }] });
-    b.raw('game:input', { seq: 1, mx: 1, my: 0, dash: false, score: 9999, x: 0, y: 0 });
+    b.raw('game:input', { seq: 1, go: true, score: 9999, x: 0, y: 0 });
     const caps = (c: Client) => c.events.filter((e) => e.e === 'capture');
     await until(() => caps(a).length >= 3 && caps(b).length >= 3, 14_000);
     expect(caps(a).slice(0, 3)).toEqual(caps(b).slice(0, 3));
@@ -108,12 +108,11 @@ describe('over real sockets', () => {
     let seq = 0;
     const drive = setInterval(() => {
       seq++;
-      // Everyone charges the middle, dashing whenever they can.
+      // Everyone charges whenever they face the middle.
       const sim = app.manager.get(code)!.sim!;
       for (const c of all) {
         const b = sim.players.find((p) => p.id === c.seat.session.playerId)!.body;
-        const d = Math.hypot(b.x, b.y) || 1;
-        c.s.emit('game:input', { seq, mx: -b.x / d, my: -b.y / d, dash: seq % 30 === 0 });
+        c.s.emit('game:input', { seq, go: b.x * b.fx + b.y * b.fy < 0 && seq % 30 !== 0 });
       }
     }, 33);
     const from = all.map((c) => c.snaps.length);

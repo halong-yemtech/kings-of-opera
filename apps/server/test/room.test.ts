@@ -147,10 +147,13 @@ describe('connection loss', () => {
     t.advance(CONFIG.room.standInAfterMs - 1000);
     expect(body().x).toBeCloseTo(before.x, 0);
     t.advance(3000);
-    expect(Math.hypot(t.room.sim!.players[i]!.input.mx, t.room.sim!.players[i]!.input.my)).toBeGreaterThan(0);
+    // A bot presses when its turn brings it round, so give it a few chances.
+    let pressed = false;
+    for (let n = 0; n < 200 && !pressed; n++) { t.advance(TICK_MS - 1); pressed = t.room.sim!.players[i]!.input.go; }
+    expect(pressed).toBe(true);
     t.room.resume(a.playerId, a.token, 's2');
     t.advance(100);
-    expect(t.room.sim!.players[i]!.input).toMatchObject({ mx: 0, my: 0 });
+    expect(t.room.sim!.players[i]!.input).toMatchObject({ go: false });
   });
 
   it('counts a room as dead only after everyone has been gone a while', () => {
@@ -201,7 +204,7 @@ describe('match flow', () => {
     expect(s).toMatchObject({ phase: 'countdown', round: 1, results: null });
     expect(Object.values(s.roundWins).every((n) => n === 0)).toBe(true);
     expect(t.room.sim).not.toBe(first);
-    expect(t.room.sim!.players.every((p) => p.score === 0 && p.stats.captures === 0 && p.body.dashCdMs === 0)).toBe(true);
+    expect(t.room.sim!.players.every((p) => p.score === 0 && p.stats.captures === 0 && p.body.speedMs === 0)).toBe(true);
   });
 
   it('ignores settings changes once the match is running', () => {
@@ -213,23 +216,36 @@ describe('match flow', () => {
     const t = started({ playerCount: 2, durationSec: 60 });
     const i = t.room.setup()!.players.findIndex((p) => p.id === t.host.playerId);
     const b = t.room.sim!.players[i]!.body;
-    Object.assign(b, { x: -200, y: 0, vx: 0, vy: 0 });
+    Object.assign(b, { x: -200, y: 0, vx: 0, vy: 0, fx: 1, fy: 0 });
+    Object.assign(t.room.sim!.players[1 - i]!.body, { x: 0, y: 250 });
     let seq = 0;
     for (let k = 0; k < 15; k++) {
-      for (let n = 0; n < 20; n++) t.room.input(t.host.playerId, { seq: ++seq, mx: 1, my: 0, dash: false });
+      for (let n = 0; n < 20; n++) t.room.input(t.host.playerId, { seq: ++seq, go: true });
       t.advance(TICK_MS - 1);
     }
+    expect(b.x + 200).toBeGreaterThan(50);
     expect(b.x + 200).toBeLessThanOrEqual(CONFIG.player.maxSpeed * 0.5 + 10);
   });
 
   it('ignores repeated sequence numbers', () => {
     const t = started({ playerCount: 2 });
     const i = t.room.setup()!.players.findIndex((p) => p.id === t.host.playerId);
-    t.room.input(t.host.playerId, { seq: 5, mx: 0, my: 0, dash: false });
-    t.room.input(t.host.playerId, { seq: 5, mx: 0, my: 0, dash: true });
-    t.room.input(t.host.playerId, { seq: 4, mx: 0, my: 0, dash: true });
+    t.room.input(t.host.playerId, { seq: 5, go: false });
+    t.room.input(t.host.playerId, { seq: 5, go: true });
+    t.room.input(t.host.playerId, { seq: 4, go: true });
     t.advance(150);
-    expect(t.room.sim!.players[i]!.body.dashCdMs).toBe(0);
+    expect(t.room.sim!.players[i]!.body.held).toBe(0);
+  });
+
+  it('never loses a tap or a second press when inputs pile up', () => {
+    const t = started({ playerCount: 2 });
+    const i = t.room.setup()!.players.findIndex((p) => p.id === t.host.playerId);
+    let runs = 0;
+    let before = 0;
+    const watch = (): void => { t.advance(TICK_MS - 1); const { held } = t.room.sim!.players[i]!.body; if (held && !before) runs++; before = held; };
+    [false, false, false, true, false, false, true, true].forEach((go, n) => t.room.input(t.host.playerId, { seq: n + 1, go }));
+    for (let n = 0; n < 8; n++) watch();
+    expect(runs).toBe(2);
   });
 
   it('seats someone who joined mid-match in the next one', () => {

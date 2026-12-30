@@ -46,7 +46,7 @@ type Result<T = null> = { ok: true; value: T } | { ok: false; error: ErrorCode }
 const done: Result = { ok: true, value: null };
 const fail = (error: ErrorCode): { ok: false; error: ErrorCode } => ({ ok: false, error });
 const newId = (bytes: number): string => randomBytes(bytes).toString('base64url');
-const NO_INPUT: PlayerInput = { seq: 0, mx: 0, my: 0, dash: false };
+const NO_INPUT: PlayerInput = { seq: 0, go: false };
 
 /**
  * A single room: its people, its settings and, during a match, the only copy of
@@ -391,10 +391,11 @@ export class Room {
     while (seat.queue.length > CONFIG.net.maxQueuedInputs) this.skipInput(seat);
   }
 
-  /** Drop the oldest waiting input but never lose a dash press. */
+  /** Drop one waiting input, choosing one that repeats its neighbour so no press or release is lost. */
   private skipInput(seat: Seat): void {
-    const old = seat.queue.shift()!;
-    if (old.dash) seat.queue[0]!.dash = true;
+    const { queue } = seat;
+    const spare = queue.findIndex((q, i) => q.go === (queue[i - 1] ?? seat.lastInput).go);
+    queue.splice(Math.max(0, spare), 1);
   }
 
   /** Called once per simulation tick by the manager. */
@@ -456,7 +457,7 @@ export class Room {
     const fresh = seat.queue.shift();
     if (fresh) { seat.lastInput = fresh; return fresh; }
     const stale = m.awaySince !== null || now - seat.lastInputAt > CONFIG.net.inputHoldMs;
-    return stale ? { ...NO_INPUT, seq: seat.lastInput.seq } : { ...seat.lastInput, dash: false };
+    return stale ? { ...NO_INPUT, seq: seat.lastInput.seq } : seat.lastInput;
   }
 
   private showResults(): void {
