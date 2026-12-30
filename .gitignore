@@ -1,0 +1,7 @@
+node_modules
+dist
+*.log
+.env
+.vite
+*.tsbuildinfo
+tests/e2e/output
