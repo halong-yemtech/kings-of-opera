@@ -1,0 +1,11 @@
+{
+  "name": "Spotlight Rush",
+  "short_name": "Spotlight",
+  "description": "A party game about stealing the spotlight.",
+  "start_url": "/",
+  "display": "fullscreen",
+  "orientation": "landscape",
+  "background_color": "#1c0a20",
+  "theme_color": "#1c0a20",
+  "icons": [{ "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }]
+}
