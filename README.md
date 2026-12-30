@@ -1,8 +1,10 @@
 # Spotlight Rush
 
-A real-time multiplayer party game for the browser. Two to eight musical performers share one round stage and one spotlight. Get into the light, sing, and shove everyone else out of it.
+A real-time multiplayer party game for the browser. Two to eight musical performers share one round stage and one spotlight. Everyone spins, everyone has one button, and pressing it sends you running wherever you happen to be facing. Get into the light, sing, and shove everyone else off the stage.
 
 - Play on any mix of computers, tablets and phones. Join with a six-character code, a link or a QR code.
+- One-button controls: the space bar, or a thumb anywhere on a touch screen.
+- Power-up cards for strength, speed and shielding.
 - Three modes: Spotlight Chase, Hold the Light and Double Spotlight.
 - Solo or teams (1v1, 1v2, 2v2, 3v3, 4v4), with bots for empty places.
 - No accounts and no database. All art is drawn in code and all sound is synthesised, so there are no media files to license.
@@ -24,10 +26,14 @@ To try multiplayer on one computer, open the invite link in a second window.
 
 ### Controls
 
-| | Move | Dash |
-|---|---|---|
-| Keyboard | WASD or arrow keys | Space |
-| Touch | Left thumb, anywhere on the left side | Button on the right |
+Performers never stop turning clockwise. The arrow at your feet shows which way you face.
+
+| | Run where the arrow points |
+|---|---|
+| Keyboard | Hold Space |
+| Touch | Press and hold anywhere |
+
+Your direction is locked while you run, and you start turning again when you let go. A quick tap is a short step. Being pushed ends your run, so let go and press again.
 
 ## Commands
 
@@ -136,7 +142,7 @@ tests             Browser tests, and a check that no package script starts itsel
 scripts           Balance simulator
 ```
 
-**The server decides everything.** It runs the simulation 30 times a second. Clients send only a direction and a dash press, which are validated and rate-limited. No message lets a client state its position or score.
+**The server decides everything.** It runs the simulation 30 times a second. Clients send only whether the button is down, which is validated and rate-limited. No message lets a client state its position, direction or score.
 
 **Your own performer reacts at once.** The client runs the same physics code as the server on your input, then corrects itself when the server's answer arrives. Other performers are drawn about a tenth of a second in the past, so they move smoothly between known positions.
 
@@ -158,12 +164,25 @@ scripts           Balance simulator
 | Hold the Light | 2 points per second while you have the light to yourself. It moves every 8 s. Two teammates score no faster than one. |
 | Double Spotlight | Two separate lights worth 10 points each. Some are golden and pay 25. |
 
+- When two rivals collide, both are pushed away. Whoever ran in faster pushes harder, and a good push near the edge sends someone off the stage.
 - Falling off costs 1.5 s, then you return with 1 s of protection. You can't score while protected.
 - Teammates can't knock each other.
 - If the top scores are tied, only the tied sides play on, and the first into a golden light wins.
 - In Hold the Light, a light contested for 1.2 s throws out every side except the one closest to its centre. Without this, full stages tended to end in deadlock.
 
-The host chooses players, format, mode, round length (30 to 180 s), rounds (one, best of 3, best of 5), bots and their skill, spotlight size, speed, knockback, dash, sound effects, and extra points for the smaller team.
+### Power-up cards
+
+A card appears at a random spot every few seconds, never inside the light. Run over it to use it for 7 seconds. Another card of the same kind starts the time over, different kinds add up, and falling off ends them all.
+
+| Card | Effect |
+|---|---|
+| Strength | Your pushes are 1.8 times as strong |
+| Speed | You run 1.45 times as fast, which also makes you hit harder |
+| Shield | Pushes against you are cut to about a third |
+
+There are no cards in sudden death.
+
+The host chooses players, format, mode, round length (30 to 180 s), rounds (one, best of 3, best of 5), bots and their skill, spotlight size, speed, knockback, power-up cards, sound effects, and extra points for the smaller team.
 
 ## Tuning the game
 
@@ -171,15 +190,15 @@ All gameplay numbers are in [packages/shared/src/config.ts](packages/shared/src/
 
 | Section | What it controls | Values to try first |
 |---|---|---|
-| `player` | Running | `maxSpeed` 275, `accel` 1750 (snappier if higher), `decel` 1150 (more slippery if lower) |
-| `dash` | Dash | `speed` 760, `cooldownMs` 3000 |
-| `collision` | Shoves and hits | `dashKnock` 560, `hitScale` 0.85, `maxKnock` 980 |
+| `player` | Turning and running | `turnRate` 3 (radians per second, lower is easier to aim), `maxSpeed` 330, `minRunMs` 130 (length of a tap), `decel` 1500 (more slippery if lower) |
+| `collision` | Pushes | `pushBase` 260 (every collision), `pushScale` 1.7 (extra for speed), `maxKnock` 1250 |
+| `cards` | Power-up cards | `effectMs` 7000, `everyMs` 3500 to 6500, `strengthFactor` 1.8, `speedFactor` 1.45, `shieldFactor` 0.35 |
 | `respawn` | Falling off | `delayMs` 1500, `protectionMs` 1000 |
 | `spotlight` | Lights and points | `captureMs` 300, `respawnMs` 800, `points` 10, `goldPoints` 25, `goldChance` 0.16, `holdPointsPerSecond` 2, `holdRelocateMs` 8000, `holdStalemateMs` 1200 (0 turns the throw-out off) |
 | `capture` | The shockwave after a capture | `shockwaveRadius` 210, `shockwaveKnock` 520 |
 | `stage` | Stage size for each player count | `radius` 330 (2 players) to 500 (8 players) |
 | `teams` | Help for the smaller team | `balanceStrength` 0.5, which gives the solo player in a 1v2 1.5 times the points |
-| `bots` | The three skill levels | `reactionMs`, `aimError`, `dashChance` |
+| `bots` | The three skill levels | `slip` (how badly presses are timed), `missChance`, `attackChance` |
 | `tuning` | What the lobby choices multiply | Spotlight size, speed and knockback |
 | `flow` | Countdown and results timing | `countdownMs` 3600, `roundResultsMs` 9000 |
 | `room` | Room limits and timeouts | `maxRooms` 500, `standInAfterMs` 4000, `hostGraceMs` 4000 |
