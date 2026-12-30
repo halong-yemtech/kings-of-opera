@@ -1,0 +1,23 @@
+{
+  "name": "@spotlight/server",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "tsx watch --clear-screen=false src/index.ts",
+    "build": "esbuild src/index.ts --bundle --platform=node --target=node20 --format=cjs --outfile=dist/server.cjs --external:bufferutil --external:utf-8-validate --log-level=warning",
+    "start": "node dist/server.cjs"
+  },
+  "dependencies": {
+    "@spotlight/shared": "*",
+    "compression": "^1.8.2",
+    "express": "^5.3.0",
+    "socket.io": "^4.8.4"
+  },
+  "devDependencies": {
+    "@types/compression": "^1.8.1",
+    "@types/express": "^5.0.6",
+    "esbuild": "^0.28.2",
+    "socket.io-client": "^4.8.4"
+  }
+}
